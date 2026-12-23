@@ -1,0 +1,1 @@
+INSERT INTO roles (nom) VALUES ('ADMIN'), ('PASSAGER');
