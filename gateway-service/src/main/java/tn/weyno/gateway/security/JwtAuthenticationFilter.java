@@ -35,7 +35,10 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         HttpMethod methode = exchange.getRequest().getMethod();
 
         // 1. Requêtes publiques : on laisse passer
-        if (path.startsWith("/auth-service/") || HttpMethod.GET.equals(methode)) {
+        //    OPTIONS = requête "preflight" CORS envoyée par le navigateur (application Flutter web)
+        //    avant un PUT/POST avec token : elle ne contient jamais le token, il faut la laisser passer.
+        if (path.startsWith("/auth-service/") || HttpMethod.GET.equals(methode)
+                || HttpMethod.OPTIONS.equals(methode)) {
             return chain.filter(exchange);
         }
 

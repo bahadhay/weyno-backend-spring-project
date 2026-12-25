@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Weyno — Administration du réseau</title>
+<!--
+  Interface web d'administration du réseau Weyno (une seule page, HTML + JavaScript sans bibliothèque).
+  Servie par la gateway : gateway-service/src/main/resources/static/admin/index.html
+  -> même origine que l'API (http://localhost:8888), donc pas de problème de CORS.
+
+  Sécurité : connexion par l'auth-service (POST /auth-service/api/auth/signin).
+  Le token JWT est envoyé dans l'en-tête "Authorization: Bearer ..." de chaque POST / PUT ;
+  la gateway vérifie le token et le rôle ADMIN (401 / 403 sinon). Les GET sont publics.
+
+  Sections : Tableau de bord, Voyages, Lignes & stations, Bus, Notifications.
+-->
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+<style>
+  /* icônes Material Symbols Rounded (comme les maquettes Stitch) */
+  .ms { font-family: 'Material Symbols Rounded'; font-weight: normal; font-style: normal; font-size: 20px; line-height: 1;
+        display: inline-block; vertical-align: middle; -webkit-font-feature-settings: 'liga'; font-feature-settings: 'liga';
+        font-variation-settings: 'FILL' 0, 'wght' 400; }
+  .ms.plein { font-variation-settings: 'FILL' 1, 'wght' 400; }
+  .champ-icone { position: relative; }
+  .champ-icone .ms { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--gris); font-size: 19px; }
+  .champ-icone input { padding-left: 38px; }
+  .note-securite { text-align: center; color: var(--gris); font-size: 12px; border-top: 1px solid var(--bordure); margin-top: 20px; padding-top: 14px; }
+  .resume-bus { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 20px; }
+  .resume-bus .kpi { display: flex; align-items: center; gap: 12px; cursor: default; }
+  .resume-bus .kpi .valeur { margin: 0; font-size: 24px; }
+  tr.maintenance td { background: #FFF8EE; }
+  .ligne-corps { display: grid; grid-template-columns: 1fr 150px; gap: 14px; align-items: center; }
+  .mini-carte { width: 150px; height: 130px; border-radius: 12px; background: #EEF1F6; }
+  .graphique { display: flex; align-items: flex-end; gap: 10px; height: 170px; padding: 10px 4px 0; border-bottom: 1px solid var(--bordure); }
+  .graphique .heure { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; }
+  .graphique .barres { display: flex; align-items: flex-end; gap: 3px; height: 100%; }
+  .graphique .barre { width: 10px; border-radius: 4px 4px 0 0; min-height: 2px; }
+  .graphique .etiquette { color: var(--gris); font-size: 11px; margin-top: 6px; }
+  .legende { display: flex; gap: 14px; font-size: 12px; color: var(--gris); }
+  .legende span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; background: var(--c); }
+  .direct { color: var(--vert); font-size: 12px; font-weight: 600; margin-left: 8px; }
+  .direct::before { content: "●"; margin-right: 4px; animation: pulse 2s infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .titre-jour { color: var(--gris); font-size: 12px; font-weight: 700; letter-spacing: .05em; margin: 14px 0 2px; }
+  .apercu { display: flex; gap: 10px; background: var(--orange-clair); border: 1px solid #FFD8A8; border-radius: 10px; padding: 10px 12px;
+            color: #753400; font-size: 13px; margin-top: 14px; }
+
+  :root {
+    --bleu: #1565C0; --bleu-fonce: #0D47A1; --bleu-clair: #D6E4FF; --bleu-tres-clair: #EEF4FF;
+    --fond: #F5F7FA; --blanc: #fff; --texte: #1A1C1E; --gris: #6B7280; --bordure: #DEE2F0;
+    --vert: #2E7D32; --vert-clair: #E8F5E9; --orange: #F57C00; --orange-clair: #FFF3E0;
+    --rouge: #D32F2F; --rouge-clair: #FDECEA; --ombre: 0 1px 3px rgba(26,28,30,.08);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Roboto, "Segoe UI", Arial, sans-serif; background: var(--fond); color: var(--texte); font-size: 14px; }
+  button, input, select { font: inherit; }
+  .cache { display: none !important; }
+
+  /* ---------- Connexion ---------- */
+  #ecranConnexion { min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+  .boite-connexion { width: 380px; background: var(--blanc); border-radius: 16px; box-shadow: var(--ombre); padding: 32px; }
+  .logo { width: 56px; height: 56px; border-radius: 14px; background: var(--bleu); color: #fff;
+          display: flex; align-items: center; justify-content: center; font-size: 28px; margin: 0 auto 12px; }
+  .boite-connexion h1 { text-align: center; font-size: 22px; margin: 0; }
+  .boite-connexion p.sous { text-align: center; color: var(--gris); margin: 4px 0 20px; }
+
+  /* ---------- Structure ---------- */
+  #application { display: grid; grid-template-columns: 232px 1fr; min-height: 100vh; }
+  aside { background: var(--blanc); border-right: 1px solid var(--bordure); padding: 18px 12px; position: sticky; top: 0; height: 100vh; }
+  .marque { display: flex; align-items: center; gap: 10px; padding: 0 8px 18px; }
+  .marque .logo { width: 36px; height: 36px; font-size: 18px; border-radius: 10px; margin: 0; }
+  .marque strong { font-size: 17px; }
+  .marque small { display: block; color: var(--gris); font-size: 12px; }
+  nav a { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 999px; color: var(--texte);
+          text-decoration: none; font-weight: 500; margin-bottom: 2px; }
+  nav a:hover { background: var(--fond); }
+  nav a.actif { background: var(--bleu-clair); color: var(--bleu); font-weight: 600; }
+  nav a .compteur { margin-left: auto; background: var(--orange); color: #fff; border-radius: 999px; font-size: 11px; padding: 1px 7px; font-weight: 700; }
+  .pied-menu { position: absolute; bottom: 18px; left: 12px; right: 12px; color: var(--gris); font-size: 12px; padding: 0 8px; }
+
+  .barre-haut { display: flex; align-items: center; gap: 12px; padding: 16px 28px; background: var(--blanc); border-bottom: 1px solid var(--bordure); position: sticky; top: 0; z-index: 5; }
+  .barre-haut h2 { margin: 0; font-size: 20px; flex: 1; }
+  .barre-haut .maj { color: var(--gris); font-size: 12px; }
+  .contenu { padding: 24px 28px; max-width: 1200px; }
+
+  /* ---------- Éléments ---------- */
+  .btn { cursor: pointer; border-radius: 10px; border: 1px solid var(--bordure); background: var(--blanc); padding: 7px 12px; color: var(--texte); white-space: nowrap; }
+  .btn:hover { background: var(--fond); }
+  .btn.principal { background: var(--bleu); border-color: var(--bleu); color: #fff; font-weight: 600; }
+  .btn.principal:hover { background: var(--bleu-fonce); }
+  .btn.orange { color: var(--orange); border-color: var(--orange); }
+  .btn.orange:hover { background: var(--orange-clair); }
+  .btn.rouge { color: var(--rouge); border-color: var(--rouge); }
+  .btn.rouge:hover { background: var(--rouge-clair); }
+  .btn.vert { color: var(--vert); border-color: var(--vert); }
+  .btn.vert:hover { background: var(--vert-clair); }
+  .btn.petit { padding: 4px 9px; font-size: 13px; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  input, select { padding: 8px 10px; border: 1px solid var(--bordure); border-radius: 10px; background: var(--blanc); width: 100%; }
+  input:focus, select:focus { outline: 2px solid var(--bleu-clair); border-color: var(--bleu); }
+  label { display: block; font-size: 12px; color: var(--gris); margin: 12px 0 4px; }
+
+  .carte { background: var(--blanc); border-radius: 16px; box-shadow: var(--ombre); padding: 18px 20px; margin-bottom: 20px; }
+  .carte h3 { margin: 0 0 12px; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+  .carte h3 .droite { margin-left: auto; }
+  .aide { color: var(--gris); font-size: 13px; margin: -6px 0 12px; }
+
+  .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; margin-bottom: 20px; }
+  .kpi { background: var(--blanc); border-radius: 16px; box-shadow: var(--ombre); padding: 16px; cursor: pointer; }
+  .kpi:hover { outline: 2px solid var(--bleu-clair); }
+  .kpi .icone { width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 16px; }
+  .kpi .valeur { font-size: 28px; font-weight: 700; margin-top: 8px; }
+  .kpi .libelle { color: var(--gris); font-size: 13px; }
+
+  .deux-colonnes { display: grid; grid-template-columns: 1.4fr 1fr; gap: 20px; }
+
+  .outils { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+  .outils input, .outils select { width: auto; min-width: 170px; }
+  .outils .espace { flex: 1; }
+  .puces { display: flex; gap: 6px; }
+  .puce { cursor: pointer; border: 1px solid var(--bordure); background: var(--blanc); border-radius: 999px; padding: 5px 12px; font-size: 13px; }
+  .puce.active { background: var(--bleu); color: #fff; border-color: var(--bleu); }
+
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; color: var(--gris); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .03em;
+       border-bottom: 1px solid var(--bordure); padding: 8px 8px; }
+  td { border-bottom: 1px solid var(--bordure); padding: 10px 8px; vertical-align: middle; }
+  tr:last-child td { border-bottom: none; }
+  tbody tr:hover { background: var(--fond); }
+  td.actions { white-space: nowrap; text-align: right; }
+  td.actions .btn { margin-left: 4px; }
+  .vide { text-align: center; color: var(--gris); padding: 24px; }
+
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; color: #fff; font-size: 12px; font-weight: 700; white-space: nowrap; }
+  .PLANIFIE, .TERMINE, .HORS_SERVICE { background: var(--gris); }
+  .EN_COURS, .EN_SERVICE { background: var(--vert); }
+  .RETARD, .EN_MAINTENANCE { background: var(--orange); }
+  .ANNULE { background: var(--rouge); }
+  .num-ligne { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 30px; border-radius: 50%;
+               background: var(--bleu); color: #fff; font-weight: 700; font-size: 13px; padding: 0 6px; }
+
+  .grille-lignes { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 20px; }
+  .stations { list-style: none; margin: 0; padding: 0; }
+  .stations li { display: flex; align-items: center; gap: 10px; padding: 6px 0; position: relative; }
+  .stations li .pt { width: 22px; height: 22px; border-radius: 50%; background: var(--bleu); color: #fff; font-size: 11px;
+                     display: flex; align-items: center; justify-content: center; flex-shrink: 0; z-index: 1; }
+  .stations li:not(:last-child)::after { content: ""; position: absolute; left: 10px; top: 24px; height: 16px; width: 2px; background: var(--bleu); }
+  .stations small { color: var(--gris); margin-left: auto; font-size: 11px; }
+
+  .notif { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--bordure); }
+  .notif:last-child { border-bottom: none; }
+  .notif .icone { width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .notif .icone.RETARD { background: var(--orange-clair); color: var(--orange); }
+  .notif .icone.DEPART { background: var(--bleu-clair); color: var(--bleu); }
+  .notif small { color: var(--gris); }
+
+  /* ---------- Fenêtres (modales) ---------- */
+  .voile { position: fixed; inset: 0; background: rgba(26,28,30,.45); display: flex; align-items: center; justify-content: center; z-index: 20; }
+  .modale { width: 440px; max-width: 92vw; background: var(--blanc); border-radius: 16px; padding: 22px 24px; box-shadow: 0 10px 40px rgba(0,0,0,.2); }
+  .modale h3 { margin: 0 0 4px; font-size: 18px; }
+  .modale .sous { color: var(--gris); margin: 0 0 8px; }
+  .modale .boutons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+  .modale .rangee { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .minutes-rapides { display: flex; gap: 6px; margin-top: 8px; }
+  .erreur { color: var(--rouge); font-size: 13px; margin-top: 10px; min-height: 18px; }
+
+  #toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); padding: 11px 18px; border-radius: 10px;
+           color: #fff; font-size: 14px; z-index: 30; box-shadow: 0 4px 16px rgba(0,0,0,.2); }
+</style>
+</head>
+<body>
+
+<!-- =============================== CONNEXION =============================== -->
+<div id="ecranConnexion">
+  <form class="boite-connexion" onsubmit="connexion(event)">
+    <div class="logo"><span class="ms plein" style="font-size:30px">directions_bus</span></div>
+    <h1>Weyno Admin</h1>
+    <p class="sous">Administration du réseau de bus de Sousse</p>
+    <label for="username">Nom d'utilisateur</label>
+    <div class="champ-icone"><span class="ms">person</span><input id="username" autocomplete="username" required placeholder="admin"></div>
+    <label for="password">Mot de passe</label>
+    <div class="champ-icone"><span class="ms">lock</span><input id="password" type="password" autocomplete="current-password" required></div>
+    <button class="btn principal" style="width:100%;margin-top:20px;padding:10px" type="submit" id="btnConnexion">Se connecter</button>
+    <div class="erreur" id="erreurConnexion" style="text-align:center"></div>
+    <div class="note-securite">Accès réservé au rôle ADMIN — connexion sécurisée par JWT</div>
+  </form>
+</div>
+
+<!-- =============================== APPLICATION =============================== -->
+<div id="application" class="cache">
+  <aside>
+    <div class="marque"><div class="logo"><span class="ms plein">directions_bus</span></div><div><strong>Weyno</strong><small>Administration</small></div></div>
+    <nav>
+      <a href="#accueil" data-section="accueil"><span class="ms">dashboard</span>Tableau de bord</a>
+      <a href="#voyages" data-section="voyages"><span class="ms">schedule</span>Voyages <span class="compteur cache" id="cptRetards"></span></a>
+      <a href="#lignes" data-section="lignes"><span class="ms">route</span>Lignes & stations</a>
+      <a href="#bus" data-section="bus"><span class="ms">directions_bus</span>Bus</a>
+      <a href="#notifications" data-section="notifications"><span class="ms">notifications</span>Notifications</a>
+    </nav>
+    <div class="pied-menu">
+      <div id="nomAdmin" style="font-weight:600;color:var(--texte)"></div>
+      <a href="#" onclick="deconnexion();return false" style="color:var(--rouge);text-decoration:none">Se déconnecter</a>
+    </div>
+  </aside>
+
+  <div>
+    <div class="barre-haut">
+      <h2 id="titreSection">Tableau de bord</h2>
+      <span class="maj" id="derniereMaj"></span>
+      <button class="btn" onclick="toutCharger(true)"><span class="ms" style="font-size:18px">refresh</span> Actualiser</button>
+    </div>
+
+    <div class="contenu">
+
+      <!-- ---------- Tableau de bord ---------- -->
+      <section id="accueil">
+        <div class="kpis">
+          <div class="kpi" onclick="allerA('voyages')"><div class="icone" style="background:var(--bleu-clair);color:var(--bleu)"><span class="ms">schedule</span></div>
+            <div class="valeur" id="kVoyages">–</div><div class="libelle">Voyages programmés</div></div>
+          <div class="kpi" onclick="filtrerVoyagesEtat('RETARD')"><div class="icone" style="background:var(--orange-clair);color:var(--orange)"><span class="ms">warning</span></div>
+            <div class="valeur" id="kRetards" style="color:var(--orange)">–</div><div class="libelle">En retard</div></div>
+          <div class="kpi" onclick="filtrerVoyagesEtat('EN_COURS')"><div class="icone" style="background:var(--vert-clair);color:var(--vert)"><span class="ms">directions_bus</span></div>
+            <div class="valeur" id="kEnCours" style="color:var(--vert)">–</div><div class="libelle">En route</div></div>
+          <div class="kpi" onclick="allerA('bus')"><div class="icone" style="background:var(--bleu-clair);color:var(--bleu)"><span class="ms">commute</span></div>
+            <div class="valeur" id="kBus">–</div><div class="libelle">Bus disponibles</div></div>
+          <div class="kpi" onclick="allerA('notifications')"><div class="icone" style="background:var(--bleu-tres-clair);color:var(--bleu)"><span class="ms">notifications_active</span></div>
+            <div class="valeur" id="kNotifs">–</div><div class="libelle">Notifications aujourd'hui</div></div>
+        </div>
+        <div class="deux-colonnes">
+          <div class="carte">
+            <h3>Voyages à surveiller <span class="droite"><button class="btn petit" onclick="allerA('voyages')">Tous les voyages →</button></span></h3>
+            <p class="aide">Voyages en retard ou en route, et prochains départs.</p>
+            <table><thead><tr><th>Ligne</th><th>Bus</th><th>Départ</th><th>État</th><th></th></tr></thead>
+              <tbody id="tabSurveiller"></tbody></table>
+          </div>
+          <div class="carte">
+            <h3>Dernières notifications <span class="droite"><button class="btn petit" onclick="allerA('notifications')">Tout voir →</button></span></h3>
+            <div id="dernieresNotifs"></div>
+          </div>
+        </div>
+        <div class="carte">
+          <h3>Activité par heure <span class="droite legende"><span style="--c:var(--bleu)">Départs programmés</span><span style="--c:var(--orange)">Retards</span></span></h3>
+          <div class="graphique" id="graphique"></div>
+        </div>
+      </section>
+
+      <!-- ---------- Voyages ---------- -->
+      <section id="voyages" class="cache">
+        <div class="carte">
+          <div class="outils">
+            <select id="fLigne" onchange="afficherVoyages()"><option value="">Toutes les lignes</option></select>
+            <div class="puces" id="fEtat">
+              <button class="puce active" data-etat="">Tous</button>
+              <button class="puce" data-etat="PLANIFIE">Planifiés</button>
+              <button class="puce" data-etat="EN_COURS">En route</button>
+              <button class="puce" data-etat="RETARD">En retard</button>
+              <button class="puce" data-etat="TERMINE">Terminés</button>
+              <button class="puce" data-etat="ANNULE">Annulés</button>
+            </div>
+            <span class="espace"></span>
+            <div class="champ-icone"><span class="ms">search</span><input id="fBus" placeholder="Rechercher un bus" oninput="afficherVoyages()"></div>
+            <button class="btn principal" onclick="ouvrirProgrammer()"><span class="ms" style="font-size:18px">add</span> Programmer un voyage</button>
+          </div>
+          <p class="aide">Un <b>départ</b> ou un <b>retard</b> est publié sur RabbitMQ : le notification-service crée une notification visible dans l'application mobile des passagers.</p>
+          <table><thead><tr><th>#</th><th>Ligne</th><th>Trajet</th><th>Bus</th><th>Départ</th><th>État</th><th style="text-align:right">Actions</th></tr></thead>
+            <tbody id="tabVoyages"></tbody></table>
+        </div>
+      </section>
+
+      <!-- ---------- Lignes & stations ---------- -->
+      <section id="lignes" class="cache">
+        <div class="outils"><span class="espace"></span>
+          <button class="btn principal" onclick="ouvrirNouvelleLigne()"><span class="ms" style="font-size:18px">add</span> Nouvelle ligne</button></div>
+        <div class="grille-lignes" id="grilleLignes"></div>
+      </section>
+
+      <!-- ---------- Bus ---------- -->
+      <section id="bus" class="cache">
+        <div class="resume-bus">
+          <div class="kpi"><div class="icone" style="background:var(--vert-clair);color:var(--vert)"><span class="ms">check_circle</span></div>
+            <div><div class="valeur" id="rsService" style="color:var(--vert)">–</div><div class="libelle">en service</div></div></div>
+          <div class="kpi"><div class="icone" style="background:var(--orange-clair);color:var(--orange)"><span class="ms">build</span></div>
+            <div><div class="valeur" id="rsMaintenance" style="color:var(--orange)">–</div><div class="libelle">en maintenance</div></div></div>
+          <div class="kpi"><div class="icone" style="background:#EEF0F3;color:var(--gris)"><span class="ms">do_not_disturb_on</span></div>
+            <div><div class="valeur" id="rsHors">–</div><div class="libelle">hors service</div></div></div>
+        </div>
+        <div class="carte">
+          <div class="outils">
+            <div class="puces" id="fEtatBus">
+              <button class="puce active" data-etat="">Tous</button>
+              <button class="puce" data-etat="EN_SERVICE">En service</button>
+              <button class="puce" data-etat="EN_MAINTENANCE">En maintenance</button>
+              <button class="puce" data-etat="HORS_SERVICE">Hors service</button>
+            </div>
+            <span class="espace"></span>
+            <button class="btn principal" onclick="ouvrirNouveauBus()"><span class="ms" style="font-size:18px">add</span> Ajouter un bus</button>
+          </div>
+          <table><thead><tr><th>#</th><th>Matricule</th><th>Marque</th><th>Capacité</th><th>Voyages</th><th>État</th><th style="text-align:right">Changer l'état</th></tr></thead>
+            <tbody id="tabBus"></tbody></table>
+        </div>
+      </section>
+
+      <!-- ---------- Notifications ---------- -->
+      <section id="notifications" class="cache">
+        <div class="carte">
+          <h3>Journal des notifications <span class="direct">En direct</span></h3>
+          <div class="outils">
+            <div class="puces" id="fTypeNotif">
+              <button class="puce active" data-type="">Toutes</button>
+              <button class="puce" data-type="RETARD">Retards</button>
+              <button class="puce" data-type="DEPART">Départs</button>
+            </div>
+            <select id="fLigneNotif" onchange="afficherNotifications()"><option value="">Toutes les lignes</option></select>
+            <span class="espace"></span>
+            <span class="maj" id="nbNotifs"></span>
+          </div>
+          <p class="aide">Notifications créées automatiquement par le notification-service (consommateur RabbitMQ). Actualisation toutes les 15 secondes.</p>
+          <div id="listeNotifs"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- =============================== FENÊTRES =============================== -->
+<div class="voile cache" id="voile" onclick="if (event.target === this) fermerModale()">
+  <div class="modale" id="modale"></div>
+</div>
+<div id="toast" class="cache"></div>
+
+<script>
+// =====================================================================
+// Données et état de la page
+// =====================================================================
+let token = sessionStorage.getItem('weynoToken');
+let donnees = { lignes: [], voyages: [], bus: [], notifications: [] };
+let filtreEtat = '', filtreEtatBus = '', filtreTypeNotif = '';
+let minuterie = null;
+
+const titres = { accueil: 'Tableau de bord', voyages: 'Voyages', lignes: 'Lignes & stations', bus: 'Bus', notifications: 'Notifications' };
+
+/** Protège l'affichage : les textes venant de l'API sont échappés avant d'être mis dans le HTML */
+function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+/** Appel à l'API par la gateway ; ajoute le token JWT et transforme les erreurs en messages clairs */
+async function api(methode, chemin, corps) {
+  const options = { method: methode, headers: {} };
+  if (token) options.headers['Authorization'] = 'Bearer ' + token;
+  if (corps) { options.headers['Content-Type'] = 'application/json'; options.body = JSON.stringify(corps); }
+  const reponse = await fetch(chemin, options);
+  if (reponse.status === 401 && chemin.indexOf('/auth-service/') !== 0) { deconnexion(); throw new Error('Session expirée, reconnectez-vous'); }
+  if (reponse.status === 403) throw new Error('Accès refusé : rôle ADMIN requis');
+  const texte = await reponse.text();
+  let json = null;
+  try { json = texte ? JSON.parse(texte) : null; } catch (e) { /* réponse non JSON */ }
+  if (!reponse.ok) throw new Error((json && (json.erreur || json.message)) || ('Erreur ' + reponse.status));
+  return json;
+}
+
+function toast(texte, erreur) {
+  const t = document.getElementById('toast');
+  t.textContent = texte;
+  t.style.background = erreur ? 'var(--rouge)' : 'var(--vert)';
+  t.classList.remove('cache');
+  clearTimeout(t.minuterie);
+  t.minuterie = setTimeout(() => t.classList.add('cache'), 3500);
+}
+
+const ligneParId = id => donnees.lignes.find(l => l.id === id);
+const busParId = id => donnees.bus.find(b => b.id === id);
+const libelleEtat = v => v.etat === 'RETARD' ? 'Retard ' + v.minutesRetard + ' min'
+  : ({ PLANIFIE: 'Planifié', EN_COURS: 'En route', TERMINE: 'Terminé', ANNULE: 'Annulé' }[v.etat] || v.etat);
+const libelleEtatBus = e => ({ EN_SERVICE: 'En service', EN_MAINTENANCE: 'En maintenance', HORS_SERVICE: 'Hors service' }[e] || e);
+const estAujourdhui = d => d && d.slice(0, 10) === new Date().toISOString().slice(0, 10);
+
+// =====================================================================
+// Connexion
+// =====================================================================
+async function connexion(e) {
+  e.preventDefault();
+  const erreur = document.getElementById('erreurConnexion');
+  const bouton = document.getElementById('btnConnexion');
+  erreur.textContent = '';
+  bouton.disabled = true; bouton.textContent = 'Connexion…';
+  try {
+    const rep = await api('POST', '/auth-service/api/auth/signin', {
+      username: document.getElementById('username').value.trim(),
+      password: document.getElementById('password').value
+    });
+    if (!rep.roles.includes('ADMIN')) throw new Error("Ce compte n'a pas le rôle ADMIN");
+    token = rep.token;
+    sessionStorage.setItem('weynoToken', token);
+    sessionStorage.setItem('weynoAdmin', rep.username);
+    document.getElementById('password').value = '';
+    demarrer();
+  } catch (err) {
+    token = null;
+    erreur.textContent = /400|401|Erreur/.test(err.message) ? 'Identifiants incorrects' : err.message;
+  } finally {
+    bouton.disabled = false; bouton.textContent = 'Se connecter';
+  }
+}
+
+function deconnexion() {
+  token = null;
+  sessionStorage.clear();
+  clearInterval(minuterie);
+  document.getElementById('application').classList.add('cache');
+  document.getElementById('ecranConnexion').classList.remove('cache');
+}
+
+function demarrer() {
+  document.getElementById('ecranConnexion').classList.add('cache');
+  document.getElementById('application').classList.remove('cache');
+  document.getElementById('nomAdmin').innerHTML = '<span class="ms">account_circle</span> ' + esc(sessionStorage.getItem('weynoAdmin'));
+  afficherSection();
+  toutCharger();
+  clearInterval(minuterie);
+  minuterie = setInterval(() => toutCharger(), 15000); // actualisation automatique
+}
+
+// =====================================================================
+// Navigation entre les sections (#accueil, #voyages...)
+// =====================================================================
+function allerA(section) { location.hash = section; }
+
+function afficherSection() {
+  const section = (location.hash || '#accueil').slice(1);
+  Object.keys(titres).forEach(s => document.getElementById(s).classList.toggle('cache', s !== section));
+  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('actif', a.dataset.section === section));
+  document.getElementById('titreSection').textContent = titres[section] || '';
+}
+window.addEventListener('hashchange', afficherSection);
+
+function filtrerVoyagesEtat(etat) { choisirPuce('fEtat', etat); filtreEtat = etat; afficherVoyages(); allerA('voyages'); }
+
+/** Active une puce dans un groupe de filtres */
+function choisirPuce(groupe, valeur) {
+  document.querySelectorAll('#' + groupe + ' .puce').forEach(p =>
+    p.classList.toggle('active', (p.dataset.etat ?? p.dataset.type) === valeur));
+}
+document.querySelectorAll('#fEtat .puce').forEach(p => p.onclick = () => { filtreEtat = p.dataset.etat; choisirPuce('fEtat', filtreEtat); afficherVoyages(); });
+document.querySelectorAll('#fEtatBus .puce').forEach(p => p.onclick = () => { filtreEtatBus = p.dataset.etat; choisirPuce('fEtatBus', filtreEtatBus); afficherBus(); });
+document.querySelectorAll('#fTypeNotif .puce').forEach(p => p.onclick = () => { filtreTypeNotif = p.dataset.type; choisirPuce('fTypeNotif', filtreTypeNotif); afficherNotifications(); });
+
+// =====================================================================
+// Chargement des données (GET publics) puis affichage de toutes les sections
+// =====================================================================
+async function toutCharger(manuel) {
+  try {
+    const [lignes, voyages, bus, notifications] = await Promise.all([
+      api('GET', '/ligne-service/api/lignes'),
+      api('GET', '/voyage-service/api/voyages'),
+      api('GET', '/bus-service/api/bus'),
+      api('GET', '/notification-service/api/notifications')
+    ]);
+    voyages.sort((a, b) => a.heureDepart.localeCompare(b.heureDepart));
+    notifications.sort((a, b) => b.dateCreation.localeCompare(a.dateCreation));
+    donnees = { lignes, voyages, bus, notifications };
+    remplirListesLignes();
+    afficherTout();
+    document.getElementById('derniereMaj').textContent = 'Mis à jour à ' + new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    if (manuel) toast('Données actualisées');
+  } catch (err) { toast(err.message, true); }
+}
+
+function afficherTout() { afficherAccueil(); afficherVoyages(); afficherLignes(); afficherBus(); afficherNotifications(); }
+
+function remplirListesLignes() {
+  ['fLigne', 'fLigneNotif'].forEach(id => {
+    const sel = document.getElementById(id), valeur = sel.value;
+    sel.innerHTML = '<option value="">Toutes les lignes</option>' +
+      donnees.lignes.map(l => `<option value="${l.id}">Ligne ${esc(l.numero)} — ${esc(l.nom)}</option>`).join('');
+    sel.value = valeur;
+  });
+}
+
+// ---------- Tableau de bord ----------
+function afficherAccueil() {
+  const { voyages, bus, notifications } = donnees;
+  const retards = voyages.filter(v => v.etat === 'RETARD');
+  const enCours = voyages.filter(v => v.etat === 'EN_COURS');
+  const actifs = voyages.filter(v => ['PLANIFIE', 'EN_COURS', 'RETARD'].includes(v.etat));
+  document.getElementById('kVoyages').textContent = actifs.length;
+  document.getElementById('kRetards').textContent = retards.length;
+  document.getElementById('kEnCours').textContent = enCours.length;
+  document.getElementById('kBus').textContent = bus.filter(b => b.etat === 'EN_SERVICE').length + ' / ' + bus.length;
+  document.getElementById('kNotifs').textContent = notifications.filter(n => estAujourdhui(n.dateCreation)).length;
+
+  const cpt = document.getElementById('cptRetards');
+  cpt.textContent = retards.length;
+  cpt.classList.toggle('cache', retards.length === 0);
+
+  // retards et voyages en route d'abord, puis les prochains départs
+  const aSurveiller = [...retards, ...enCours, ...voyages.filter(v => v.etat === 'PLANIFIE')].slice(0, 6);
+  document.getElementById('tabSurveiller').innerHTML = aSurveiller.length === 0
+    ? '<tr><td colspan="5" class="vide">Aucun voyage en cours.</td></tr>'
+    : aSurveiller.map(v => `<tr>
+        <td><span class="num-ligne">${esc(v.ligne ? v.ligne.numero : v.ligneId)}</span></td>
+        <td>${esc(v.bus ? v.bus.matricule : v.busId)}</td>
+        <td>${esc(v.heureDepart.slice(11))} <small style="color:var(--gris)">${esc(v.heureDepart.slice(0, 10))}</small></td>
+        <td><span class="badge ${v.etat}">${esc(libelleEtat(v))}</span></td>
+        <td class="actions"><button class="btn petit orange" onclick="ouvrirRetard(${v.id})">Retard</button></td></tr>`).join('');
+
+  afficherGraphique();
+
+  const dernieres = notifications.slice(0, 5);
+  document.getElementById('dernieresNotifs').innerHTML = dernieres.length === 0
+    ? '<p class="vide">Aucune notification.</p>' : dernieres.map(carteNotification).join('');
+}
+
+/** Graphique en barres : nombre de départs et de retards par heure (6h à 22h) */
+function afficherGraphique() {
+  const heures = [];
+  for (let h = 6; h <= 22; h++) heures.push(h);
+  const parHeure = h => donnees.voyages.filter(v => Number(v.heureDepart.slice(11, 13)) === h);
+  const max = Math.max(1, ...heures.map(h => parHeure(h).length));
+  document.getElementById('graphique').innerHTML = heures.map(h => {
+    const tous = parHeure(h), retards = tous.filter(v => v.etat === 'RETARD');
+    const hauteur = n => (n / max * 100) + '%';
+    return `<div class="heure" title="${h}h : ${tous.length} départ(s), ${retards.length} retard(s)">
+      <div class="barres"><div class="barre" style="height:${hauteur(tous.length)};background:var(--bleu)"></div>
+      <div class="barre" style="height:${hauteur(retards.length)};background:var(--orange)"></div></div>
+      <div class="etiquette">${h}h</div></div>`;
+  }).join('');
+}
+
+// ---------- Voyages ----------
+function afficherVoyages() {
+  const ligne = document.getElementById('fLigne').value;
+  const recherche = document.getElementById('fBus').value.toLowerCase();
+  const liste = donnees.voyages.filter(v =>
+    (!ligne || String(v.ligneId) === ligne) &&
+    (!filtreEtat || v.etat === filtreEtat) &&
+    (!recherche || (v.bus && v.bus.matricule.toLowerCase().includes(recherche))));
+  const fini = e => e === 'TERMINE' || e === 'ANNULE';
+  document.getElementById('tabVoyages').innerHTML = liste.length === 0
+    ? '<tr><td colspan="7" class="vide">Aucun voyage ne correspond aux filtres.</td></tr>'
+    : liste.map(v => `<tr>
+        <td>${v.id}</td>
+        <td><span class="num-ligne">${esc(v.ligne ? v.ligne.numero : v.ligneId)}</span></td>
+        <td>${v.ligne ? esc(v.ligne.depart) + ' → ' + esc(v.ligne.arrivee) : ''}</td>
+        <td>${esc(v.bus ? v.bus.matricule : v.busId)}</td>
+        <td><b>${esc(v.heureDepart.slice(11))}</b> <small style="color:var(--gris)">${esc(v.heureDepart.slice(0, 10))}</small></td>
+        <td><span class="badge ${v.etat}">${esc(libelleEtat(v))}</span></td>
+        <td class="actions">
+          <button class="btn petit vert" ${fini(v.etat) || v.etat === 'EN_COURS' ? 'disabled' : ''} onclick="changerEtatVoyage(${v.id}, 'EN_COURS')"><span class="ms" style="font-size:16px">play_arrow</span> Départ</button>
+          <button class="btn petit orange" ${fini(v.etat) ? 'disabled' : ''} onclick="ouvrirRetard(${v.id})"><span class="ms" style="font-size:16px">warning</span> Retard</button>
+          <button class="btn petit" ${fini(v.etat) ? 'disabled' : ''} onclick="changerEtatVoyage(${v.id}, 'TERMINE')"><span class="ms" style="font-size:16px">check</span> Terminé</button>
+          <button class="btn petit rouge" ${fini(v.etat) ? 'disabled' : ''} onclick="confirmerAnnulation(${v.id})" title="Annuler le voyage"><span class="ms" style="font-size:16px">close</span></button>
+        </td></tr>`).join('');
+}
+
+async function changerEtatVoyage(id, etat, minutes) {
+  try {
+    await api('PUT', `/voyage-service/api/voyages/${id}/etat?etat=${etat}${minutes ? '&minutes=' + minutes : ''}`);
+    fermerModale();
+    toast(etat === 'RETARD' || etat === 'EN_COURS'
+      ? '✓ Enregistré — notification envoyée aux passagers'
+      : '✓ État du voyage mis à jour');
+    setTimeout(toutCharger, 600); // laisse au consommateur RabbitMQ le temps d'enregistrer la notification
+  } catch (err) { afficherErreurModale(err.message) || toast(err.message, true); }
+}
+
+// =====================================================================
+// Fenêtres : retard, annulation, programmer, nouvelle ligne / station / bus
+// =====================================================================
+function ouvrirModale(html) {
+  document.getElementById('modale').innerHTML = html;
+  document.getElementById('voile').classList.remove('cache');
+  if (document.getElementById('mRetard')) majApercu();
+  const champ = document.querySelector('#modale input, #modale select');
+  if (champ) champ.focus();
+}
+function fermerModale() { document.getElementById('voile').classList.add('cache'); }
+function afficherErreurModale(message) {
+  const zone = document.querySelector('#modale .erreur');
+  if (!zone || document.getElementById('voile').classList.contains('cache')) return false;
+  zone.textContent = message;
+  return true;
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') fermerModale(); });
+
+function ouvrirRetard(id) {
+  const v = donnees.voyages.find(x => x.id === id);
+  ouvrirModale(`
+    <h3><span class="ms" style="color:var(--orange)">warning</span> Déclarer un retard</h3>
+    <p class="sous">Ligne ${esc(v.ligne ? v.ligne.numero : v.ligneId)} · départ ${esc(v.heureDepart)} · bus ${esc(v.bus ? v.bus.matricule : v.busId)}</p>
+    <form onsubmit="event.preventDefault(); validerRetard(${id})">
+      <label for="mRetard">Retard (minutes)</label>
+      <input id="mRetard" type="number" min="1" max="240" value="${v.etat === 'RETARD' ? v.minutesRetard : 10}" required oninput="majApercu()">
+      <div class="minutes-rapides">${[5, 10, 15, 20, 30].map(m => `<button type="button" class="puce" onclick="document.getElementById('mRetard').value=${m};majApercu()">${m} min</button>`).join('')}</div>
+      <div class="apercu"><span class="ms">warning</span><span>Les passagers recevront : « Le bus ${esc(v.bus ? v.bus.matricule : '')} de la ligne ${esc(v.ligne ? v.ligne.numero : '')} a <b id="apercuMin">${v.etat === 'RETARD' ? v.minutesRetard : 10}</b> min de retard. »</span></div>
+      <div class="erreur"></div>
+      <div class="boutons"><button type="button" class="btn" onclick="fermerModale()">Annuler</button>
+        <button class="btn principal" type="submit">Envoyer le retard</button></div>
+    </form>`);
+}
+/** Met à jour l'aperçu du message et la puce de minutes active */
+function majApercu() {
+  const m = document.getElementById('mRetard').value;
+  document.getElementById('apercuMin').textContent = m || '…';
+  document.querySelectorAll('.minutes-rapides .puce').forEach(p => p.classList.toggle('active', p.textContent === m + ' min'));
+}
+function validerRetard(id) {
+  const minutes = parseInt(document.getElementById('mRetard').value, 10);
+  if (!minutes || minutes <= 0) { afficherErreurModale('Le retard doit être supérieur à 0 minute'); return; }
+  changerEtatVoyage(id, 'RETARD', minutes);
+}
+
+function confirmerAnnulation(id) {
+  const v = donnees.voyages.find(x => x.id === id);
+  ouvrirModale(`
+    <h3>Annuler ce voyage ?</h3>
+    <p class="sous">Ligne ${esc(v.ligne ? v.ligne.numero : v.ligneId)} · départ ${esc(v.heureDepart)}. Le voyage passera à l'état « Annulé ».</p>
+    <div class="erreur"></div>
+    <div class="boutons"><button class="btn" onclick="fermerModale()">Retour</button>
+      <button class="btn rouge" onclick="changerEtatVoyage(${id}, 'ANNULE')">Annuler le voyage</button></div>`);
+}
+
+function ouvrirProgrammer() {
+  const demain = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  ouvrirModale(`
+    <h3><span class="ms" style="font-size:18px">add</span> Programmer un voyage</h3>
+    <p class="sous">Le voyage-service vérifie que le bus est en service et libre à cette heure.</p>
+    <form onsubmit="event.preventDefault(); programmer()">
+      <label for="pLigne">Ligne</label>
+      <select id="pLigne">${donnees.lignes.map(l => `<option value="${l.id}">Ligne ${esc(l.numero)} — ${esc(l.nom)}</option>`).join('')}</select>
+      <label for="pBus">Bus</label>
+      <select id="pBus">${donnees.bus.map(b => `<option value="${b.id}" ${b.etat !== 'EN_SERVICE' ? 'disabled' : ''}>${esc(b.matricule)} — ${esc(b.marque)} (${esc(libelleEtatBus(b.etat))})</option>`).join('')}</select>
+      <div class="rangee">
+        <div><label for="pDate">Date</label><input id="pDate" type="date" value="${demain}" required></div>
+        <div><label for="pHeure">Heure</label><input id="pHeure" type="time" value="08:00" required></div>
+      </div>
+      <div class="erreur"></div>
+      <div class="boutons"><button type="button" class="btn" onclick="fermerModale()">Annuler</button>
+        <button class="btn principal" type="submit">Programmer</button></div>
+    </form>`);
+}
+async function programmer() {
+  try {
+    await api('POST', '/voyage-service/api/voyages', {
+      busId: Number(document.getElementById('pBus').value),
+      ligneId: Number(document.getElementById('pLigne').value),
+      heureDepart: document.getElementById('pDate').value + ' ' + document.getElementById('pHeure').value // "yyyy-MM-dd HH:mm"
+    });
+    fermerModale(); toast('✓ Voyage programmé'); toutCharger();
+  } catch (err) { afficherErreurModale(err.message); }
+}
+
+// ---------- Lignes & stations ----------
+function afficherLignes() {
+  document.getElementById('grilleLignes').innerHTML = donnees.lignes.length === 0
+    ? '<div class="carte vide">Aucune ligne.</div>'
+    : donnees.lignes.map(l => {
+        const nbVoyages = donnees.voyages.filter(v => v.ligneId === l.id && ['PLANIFIE', 'EN_COURS', 'RETARD'].includes(v.etat)).length;
+        const stations = [...(l.stations || [])].sort((a, b) => a.ordre - b.ordre);
+        return `<div class="carte">
+          <h3><span class="num-ligne">${esc(l.numero)}</span> ${esc(l.nom)}</h3>
+          <p class="aide">${esc(l.depart)} → ${esc(l.arrivee)} · ${stations.length} stations · ${nbVoyages} voyage(s) actif(s)</p>
+          <div class="ligne-corps">
+          <ul class="stations">${stations.map(s => `<li><span class="pt">${s.ordre}</span>${esc(s.nom)}
+            <small>${Number(s.latitude).toFixed(4)}, ${Number(s.longitude).toFixed(4)}</small></li>`).join('') || '<li class="vide">Aucune station</li>'}</ul>
+          ${miniCarte(stations)}</div>
+          <div style="display:flex;gap:8px;margin-top:12px">
+            <button class="btn petit" onclick="ouvrirNouvelleStation(${l.id})">＋ Station</button>
+            <button class="btn petit" onclick="document.getElementById('fLigne').value='${l.id}';filtrerVoyagesEtat('')">Voir les voyages →</button>
+          </div></div>`;
+      }).join('');
+}
+
+/** Petite carte schématique : les stations placées selon leurs coordonnées GPS, reliées par le tracé de la ligne */
+function miniCarte(stations) {
+  const L = 150, H = 130, m = 16;
+  let rues = '';
+  for (let x = 20; x < L; x += 32) rues += `<line x1="${x}" y1="0" x2="${x - 12}" y2="${H}" stroke="#fff" stroke-width="4"/>`;
+  for (let y = 18; y < H; y += 30) rues += `<line x1="0" y1="${y}" x2="${L}" y2="${y + 8}" stroke="#fff" stroke-width="4"/>`;
+  if (stations.length === 0) return `<svg class="mini-carte" viewBox="0 0 ${L} ${H}">${rues}</svg>`;
+  const lats = stations.map(s => s.latitude), lngs = stations.map(s => s.longitude);
+  const [minLa, maxLa, minLo, maxLo] = [Math.min(...lats), Math.max(...lats), Math.min(...lngs), Math.max(...lngs)];
+  const pt = s => [m + (maxLo === minLo ? .5 : (s.longitude - minLo) / (maxLo - minLo)) * (L - 2 * m),
+                   m + (1 - (maxLa === minLa ? .5 : (s.latitude - minLa) / (maxLa - minLa))) * (H - 2 * m)];
+  const points = stations.map(pt);
+  return `<svg class="mini-carte" viewBox="0 0 ${L} ${H}">${rues}
+    <polyline points="${points.map(p => p.join(',')).join(' ')}" fill="none" stroke="#1565C0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    ${points.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="4.5" fill="#fff" stroke="#1565C0" stroke-width="2.5"/>`).join('')}</svg>`;
+}
+
+function ouvrirNouvelleLigne() {
+  ouvrirModale(`
+    <h3><span class="ms" style="font-size:18px">add</span> Nouvelle ligne</h3>
+    <form onsubmit="event.preventDefault(); creerLigne()">
+      <div class="rangee">
+        <div><label for="lNumero">Numéro</label><input id="lNumero" required placeholder="ex. 8"></div>
+        <div><label for="lNom">Nom</label><input id="lNom" required placeholder="ex. Khezama - Port El Kantaoui"></div>
+      </div>
+      <div class="rangee">
+        <div><label for="lDepart">Terminus de départ</label><input id="lDepart" required></div>
+        <div><label for="lArrivee">Terminus d'arrivée</label><input id="lArrivee" required></div>
+      </div>
+      <div class="erreur"></div>
+      <div class="boutons"><button type="button" class="btn" onclick="fermerModale()">Annuler</button>
+        <button class="btn principal" type="submit">Créer la ligne</button></div>
+    </form>`);
+}
+async function creerLigne() {
+  try {
+    await api('POST', '/ligne-service/api/lignes', {
+      numero: document.getElementById('lNumero').value.trim(), nom: document.getElementById('lNom').value.trim(),
+      depart: document.getElementById('lDepart').value.trim(), arrivee: document.getElementById('lArrivee').value.trim()
+    });
+    fermerModale(); toast('✓ Ligne créée'); toutCharger();
+  } catch (err) { afficherErreurModale(err.message); }
+}
+
+function ouvrirNouvelleStation(ligneId) {
+  const l = ligneParId(ligneId);
+  ouvrirModale(`
+    <h3>＋ Station — ligne ${esc(l.numero)}</h3>
+    <form onsubmit="event.preventDefault(); creerStation(${ligneId})">
+      <div class="rangee">
+        <div><label for="sNom">Nom</label><input id="sNom" required></div>
+        <div><label for="sOrdre">Ordre de passage</label><input id="sOrdre" type="number" min="1" value="${(l.stations || []).length + 1}" required></div>
+      </div>
+      <div class="rangee">
+        <div><label for="sLat">Latitude</label><input id="sLat" type="number" step="0.0001" value="35.8256" required></div>
+        <div><label for="sLng">Longitude</label><input id="sLng" type="number" step="0.0001" value="10.6084" required></div>
+      </div>
+      <div class="erreur"></div>
+      <div class="boutons"><button type="button" class="btn" onclick="fermerModale()">Annuler</button>
+        <button class="btn principal" type="submit">Ajouter la station</button></div>
+    </form>`);
+}
+async function creerStation(ligneId) {
+  try {
+    await api('POST', `/ligne-service/api/lignes/${ligneId}/stations`, {
+      nom: document.getElementById('sNom').value.trim(), ordre: Number(document.getElementById('sOrdre').value),
+      latitude: Number(document.getElementById('sLat').value), longitude: Number(document.getElementById('sLng').value)
+    });
+    fermerModale(); toast('✓ Station ajoutée'); toutCharger();
+  } catch (err) { afficherErreurModale(err.message); }
+}
+
+// ---------- Bus ----------
+function afficherBus() {
+  const compte = e => donnees.bus.filter(b => b.etat === e).length;
+  document.getElementById('rsService').textContent = compte('EN_SERVICE');
+  document.getElementById('rsMaintenance').textContent = compte('EN_MAINTENANCE');
+  document.getElementById('rsHors').textContent = compte('HORS_SERVICE');
+  const liste = donnees.bus.filter(b => !filtreEtatBus || b.etat === filtreEtatBus);
+  document.getElementById('tabBus').innerHTML = liste.length === 0
+    ? '<tr><td colspan="7" class="vide">Aucun bus.</td></tr>'
+    : liste.map(b => {
+        const nb = donnees.voyages.filter(v => v.busId === b.id && ['PLANIFIE', 'EN_COURS', 'RETARD'].includes(v.etat)).length;
+        return `<tr class="${b.etat === 'EN_MAINTENANCE' ? 'maintenance' : ''}">
+          <td>${b.id}</td><td><b>${esc(b.matricule)}</b></td><td>${esc(b.marque)}</td><td>${esc(b.capacite)} places</td>
+          <td>${nb} actif(s)</td>
+          <td><span class="badge ${b.etat}">${esc(libelleEtatBus(b.etat))}</span></td>
+          <td class="actions">
+            <select style="width:auto" onchange="changerEtatBus(${b.id}, this.value)">
+              ${['EN_SERVICE', 'EN_MAINTENANCE', 'HORS_SERVICE'].map(e => `<option value="${e}" ${e === b.etat ? 'selected' : ''}>${libelleEtatBus(e)}</option>`).join('')}
+            </select></td></tr>`;
+      }).join('');
+}
+async function changerEtatBus(id, etat) {
+  try { await api('PUT', `/bus-service/api/bus/${id}/etat?etat=${etat}`); toast('✓ État du bus mis à jour'); toutCharger(); }
+  catch (err) { toast(err.message, true); toutCharger(); }
+}
+function ouvrirNouveauBus() {
+  ouvrirModale(`
+    <h3><span class="ms" style="font-size:18px">add</span> Ajouter un bus</h3>
+    <form onsubmit="event.preventDefault(); creerBus()">
+      <label for="bMatricule">Matricule</label><input id="bMatricule" required placeholder="ex. 275 TU 1234">
+      <div class="rangee">
+        <div><label for="bMarque">Marque</label><input id="bMarque" required placeholder="ex. Iveco"></div>
+        <div><label for="bCapacite">Capacité</label><input id="bCapacite" type="number" min="1" value="80" required></div>
+      </div>
+      <div class="erreur"></div>
+      <div class="boutons"><button type="button" class="btn" onclick="fermerModale()">Annuler</button>
+        <button class="btn principal" type="submit">Ajouter</button></div>
+    </form>`);
+}
+async function creerBus() {
+  try {
+    await api('POST', '/bus-service/api/bus', {
+      matricule: document.getElementById('bMatricule').value.trim(), marque: document.getElementById('bMarque').value.trim(),
+      capacite: Number(document.getElementById('bCapacite').value), etat: 'EN_SERVICE'
+    });
+    fermerModale(); toast('✓ Bus ajouté'); toutCharger();
+  } catch (err) { afficherErreurModale(err.message); }
+}
+
+// ---------- Notifications ----------
+function carteNotification(n) {
+  const ligne = ligneParId(n.ligneId);
+  return `<div class="notif"><div class="icone ${n.type}"><span class="ms">${n.type === 'RETARD' ? 'warning' : 'directions_bus'}</span></div>
+    <div><b>${esc(n.titre)}</b><div>${esc(n.message)}</div>
+    <small>${esc(n.dateCreation)} · ${n.type === 'RETARD' ? 'Retard' : 'Départ'}${ligne ? ' · ligne ' + esc(ligne.numero) : ''}</small></div></div>`;
+}
+function afficherNotifications() {
+  const ligne = document.getElementById('fLigneNotif').value;
+  const liste = donnees.notifications.filter(n => (!filtreTypeNotif || n.type === filtreTypeNotif) && (!ligne || String(n.ligneId) === ligne));
+  document.getElementById('nbNotifs').textContent = liste.length + ' notification(s)';
+  if (liste.length === 0) {
+    document.getElementById('listeNotifs').innerHTML = '<p class="vide">Aucune notification ne correspond aux filtres.</p>';
+    return;
+  }
+  // regroupement par jour : "AUJOURD'HUI", puis "23 DÉCEMBRE"...
+  const mois = ['JANVIER', 'FÉVRIER', 'MARS', 'AVRIL', 'MAI', 'JUIN', 'JUILLET', 'AOÛT', 'SEPTEMBRE', 'OCTOBRE', 'NOVEMBRE', 'DÉCEMBRE'];
+  const titreJour = d => estAujourdhui(d) ? "AUJOURD'HUI" : Number(d.slice(8, 10)) + ' ' + mois[Number(d.slice(5, 7)) - 1];
+  let html = '', jourCourant = '';
+  liste.forEach(n => {
+    const jour = titreJour(n.dateCreation);
+    if (jour !== jourCourant) { html += `<div class="titre-jour">${jour}</div>`; jourCourant = jour; }
+    html += carteNotification(n);
+  });
+  document.getElementById('listeNotifs').innerHTML = html;
+}
+
+// Au chargement : si un token est déjà en session, on ouvre directement l'administration
+if (token) demarrer();
+</script>
+</body>
+</html>
